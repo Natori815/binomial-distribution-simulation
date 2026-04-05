@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>Binomial distribution Simulation</title>
+    <style>
+        body { display: flex; flex-direction: column; align-items: center; background-color: #f0f2f5; font-family: sans-serif; padding: 20px; }
+        .controls { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-bottom: 20px; display: flex; gap: 15px; align-items: center; flex-wrap: wrap; justify-content: center; }
+        canvas { background-color: #ffffff; border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); }
+        button { padding: 10px 20px; font-size: 16px; font-weight: bold; cursor: pointer; background-color: #007bff; color: white; border: none; border-radius: 6px; }
+        button:disabled { background-color: #ccc; }
+        select { padding: 8px; border-radius: 4px; border: 1px solid #ccc; }
+        .status { font-weight: bold; color: #333; min-width: 180px; }
+    </style>
+</head>
+<body>
+
+    <div class="controls">
+        <div>
+            <label>形状: </label>
+            <select id="modeSelect">
+                <option value="2d">三角形 (2D)</option>
+                <option value="3d">三角錐 (3D)</option>
+            </select>
+        </div>
+        <div>
+            <label>段数: <span id="rowVal">10</span></label><br>
+            <input type="range" id="rowRange" min="3" max="20" value="10">
+        </div>
+        <button id="startBtn">スタート</button>
+        <button id="resetBtn" style="background-color: #6c757d;">リセット</button>
+        <div class="status">完了: <span id="countDisplay">0</span> / <span id="totalDisplay">800</span></div>
+    </div>
+
+    <canvas id="simCanvas" width="900" height="750"></canvas>
+
+    <script>
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+        const startBtn = document.getElementById('startBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const rowRange = document.getElementById('rowRange');
+        const modeSelect = document.getElementById('modeSelect');
+        
+        let rows, bins, balls, ballsDropped, ballsFinished, isSimulating, showGraph, totalBalls, mode;
+        let spacingX, spacingY, startX, startY;
+
+        function nCr(n, r) {
+            if (r < 0 || r > n) return 0;
+            let res = 1;
+            for (let i = 1; i <= Math.min(r, n-r); i++) res = res * (n - i + 1) / i;
+            return res;
+        }
+
+        function project(r, i, j) {
+            const angle = Math.PI / 6;
+            const px = startX + (j - i) * spacingX * Math.cos(angle);
+            const py = startY + r * spacingY + (i + j) * spacingX * Math.sin(angle);
+            return { x: px, y: py };
+        }
+
+        function init() {
+            mode = modeSelect.value;
+            rows = parseInt(rowRange.value);
+            totalBalls = rows <= 10 ? 800 : 1600;
+            
+            if (mode === '2d') {
+                bins = new Array(rows + 1).fill(0);
+                spacingX = Math.min(35, 700 / rows);
+                spacingY = Math.min(30, 500 / rows);
+            } else {
+                bins = Array.from({ length: rows + 1 }, () => new Array(rows + 1).fill(0));
+                spacingX = Math.min(25, 450 / rows);
+                spacingY = Math.min(20, 320 / rows);
+            }
+            
+            balls = []; ballsDropped = 0; ballsFinished = 0;
+            showGraph = false; isSimulating = false;
+            startBtn.disabled = false; rowRange.disabled = false; modeSelect.disabled = false;
+            document.getElementById('rowVal').innerText = rows;
+            document.getElementById('totalDisplay').innerText = totalBalls;
+            document.getElementById('countDisplay').innerText = "0";
+            startX = canvas.width / 2; startY = 80;
+            draw();
+        }
+
+        class Ball {
+            constructor() {
+                this.row = 0; this.i = 0; this.j = 0;
+                this.finished = false; this.speed = 0.22;
+                const p = mode === '2d' ? {x: startX, y: startY} : project(0, 0, 0);
+                this.x = p.x; this.y = p.y - 40;
+                this.targetX = p.x; this.targetY = p.y;
+            }
+
+            update() {
+                if (this.finished) return;
+                this.x += (this.targetX - this.x) * this.speed;
+                this.y += (this.targetY - this.y) * this.speed;
+
+                if (Math.hypot(this.targetX - this.x, this.targetY - this.y) < 1) {
+                    if (this.row >= rows) {
+                        this.finished = true;
+                        if (mode === '2d') bins[this.i]++; else bins[this.i][this.j]++;
+                        ballsFinished++;
+                        document.getElementById('countDisplay').innerText = ballsFinished;
+                        if (ballsFinished === totalBalls) setTimeout(() => showGraph = true, 500);
+                    } else {
+                        this.row++;
+                        if (mode === '2d') {
+                            if (Math.random() < 0.5) { } else { this.i++; }
+                            this.targetX = startX + (this.i - this.row / 2) * spacingX;
+                            this.targetY = startY + this.row * spacingY;
+                        } else {
+                            const r = Math.random();
+                            if (r < 0.33) { } else if (r < 0.66) { this.i++; } else { this.j++; }
+                            const p = project(this.row, this.i, this.j);
+                            this.targetX = p.x; this.targetY = p.y;
+                        }
+                    }
+                }
+            }
+
+            draw() {
+                if (this.finished) return;
+                ctx.fillStyle = "#ff4757";
+                ctx.beginPath(); ctx.arc(this.x, this.y, 4, 0, Math.PI*2); ctx.fill();
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (!showGraph) {
+                if (mode === '3d') draw3DFrame(); else draw2DFrame();
+                balls.forEach(b => { b.update(); b.draw(); });
+            } else {
+                mode === '2d' ? draw2DGraph() : draw3DGraph();
+            }
+            if (isSimulating) requestAnimationFrame(draw);
+        }
+
+        function draw2DFrame() {
+            ctx.fillStyle = "#444";
+            for (let r = 0; r <= rows; r++) {
+                for (let i = 0; i <= r; i++) {
+                    ctx.beginPath(); ctx.arc(startX + (i - r / 2) * spacingX, startY + r * spacingY, 2.5, 0, Math.PI*2); ctx.fill();
+                }
+            }
+            ctx.fillStyle = "#333"; ctx.font = "bold 12px Arial"; ctx.textAlign = "center";
+            for (let i = 0; i <= rows; i++) {
+                ctx.fillText(bins[i], startX + (i - rows / 2) * spacingX, startY + rows * spacingY + 30);
+            }
+        }
+
+        function draw3DFrame() {
+            ctx.strokeStyle = "#bbb"; ctx.lineWidth = 1.5;
+            const t = project(0,0,0), a = project(rows,0,0), b = project(rows,rows,0), c = project(rows,0,rows);
+            
+            // ピラミッドの全ての辺を明示的に描画
+            ctx.beginPath();
+            // 頂点から底面への4本
+            ctx.moveTo(t.x, t.y); ctx.lineTo(a.x, a.y);
+            ctx.moveTo(t.x, t.y); ctx.lineTo(b.x, b.y);
+            ctx.moveTo(t.x, t.y); ctx.lineTo(c.x, c.y);
+            // 底面の外周（三角形）
+            ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+            ctx.lineTo(c.x, c.y); ctx.lineTo(a.x, a.y); 
+            ctx.stroke();
+
+            ctx.textAlign = "center";
+            for (let r = 0; r <= rows; r++) {
+                for (let i = 0; i <= r; i++) {
+                    for (let j = 0; j <= r - i; j++) {
+                        const p = project(r, i, j);
+                        if (r === rows) {
+                            ctx.fillStyle = "#333"; ctx.font = "9px Arial";
+                            ctx.fillText(bins[i][j], p.x, p.y + 20);
+                        }
+                        ctx.fillStyle = "#444"; ctx.beginPath(); ctx.arc(p.x, p.y, 1.5, 0, Math.PI*2); ctx.fill();
+                    }
+                }
+            }
+        }
+
+        function draw2DGraph() {
+            const margin = 100, gW = canvas.width - margin*2, gH = canvas.height - margin*2;
+            const bW = gW / (rows + 1);
+            const maxVal = Math.max(...bins, 1);
+            const yScale = gH / maxVal;
+            
+            ctx.textAlign = "center"; ctx.font = "bold 20px Arial"; ctx.fillStyle = "#2f3542";
+            ctx.fillText("シミュレーション結果 (2D三角形)", canvas.width/2, 40);
+
+            bins.forEach((v, i) => {
+                const h = v * yScale;
+                ctx.fillStyle = "rgba(112, 161, 255, 0.7)";
+                ctx.fillRect(margin + i*bW + 2, canvas.height - margin - h, bW - 4, h);
+                ctx.fillStyle = "#333"; ctx.font = "bold 12px Arial";
+                ctx.fillText(v, margin + i*bW + bW/2, canvas.height - margin + 20);
+            });
+
+            ctx.strokeStyle = "#ff4757"; ctx.lineWidth = 3; ctx.beginPath();
+            for(let i=0; i<=rows; i++){
+                const prob = nCr(rows, i) * Math.pow(0.5, rows);
+                const ty = canvas.height - margin - (prob * totalBalls * yScale);
+                if(i===0) ctx.moveTo(margin + bW/2, ty); else ctx.lineTo(margin + i*bW + bW/2, ty);
+            }
+            ctx.stroke();
+        }
+
+        function draw3DGraph() {
+            const cellSize = Math.min(35, 600 / (rows+1));
+            const offsetX = (canvas.width - (rows+1)*cellSize)/2, offsetY = 150;
+            ctx.textAlign = "center"; ctx.font = "bold 22px Arial"; ctx.fillStyle = "#333";
+            ctx.fillText("底面の分布状況 (3D結果)", canvas.width/2, 60);
+            for(let i=0; i<=rows; i++){
+                for(let j=0; j<=rows - i; j++){
+                    let v = bins[i][j];
+                    let intensity = Math.min(255, (v / (totalBalls / (rows*1.5))) * 255);
+                    ctx.fillStyle = `rgb(${255-intensity}, ${255-intensity/2}, 255)`;
+                    ctx.fillRect(offsetX + i*cellSize, offsetY + j*cellSize, cellSize-2, cellSize-2);
+                    ctx.fillStyle = "#000"; ctx.font = "bold 10px Arial";
+                    ctx.fillText(v, offsetX + i*cellSize + cellSize/2, offsetY + j*cellSize + cellSize/2 + 4);
+                }
+            }
+        }
+
+        startBtn.onclick = () => {
+            isSimulating = true; startBtn.disabled = true; rowRange.disabled = true; modeSelect.disabled = true;
+            const int = setInterval(() => {
+                if (ballsDropped < totalBalls) { balls.push(new Ball()); ballsDropped++; }
+                else clearInterval(int);
+            }, 15);
+            draw();
+        };
+        resetBtn.onclick = init; modeSelect.onchange = init; rowRange.oninput = init;
+        init();
+    </script>
+</body>
+</html>
